@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "apple-calendar",
   "display_name": "Calendar MCP",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Read, create, change and delete Apple Calendar events and reminders from Claude.",
   "long_description": "A small local MCP server built on EventKit. It lists and searches events and reminders, finds free time, creates and changes them (location, notes, links, alerts, recurrence, priority, completion) and deletes them. Deleting is permanent, so the tools are marked destructive and you confirm each deletion in a dialog that shows exactly what will go. Nothing leaves your Mac. macOS only; the first use asks for calendar and reminders access.",
   "author": {

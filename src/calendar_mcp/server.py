@@ -207,12 +207,22 @@ def matches(query: str | None, item) -> bool:
     return any(query.casefold() in (text or "").casefold() for text in (item.title(), item.location(), item.notes()))
 
 
+def calendar_name(calendar, entity_type) -> str:
+    """The title, plus the account when two calendars share a title, e.g. 'Work (iCloud)'."""
+    title = calendar.title()
+    shared = sum(c.title() == title for c in store.calendarsForEntityType_(entity_type)) > 1
+    return f"{title} ({calendar.source().title()})" if shared else title
+
+
 def find_calendar(name: str, entity_type):
     calendars = store.calendarsForEntityType_(entity_type)
-    found = [c for c in calendars if c.title().casefold() == name.casefold()]
-    if not found:
-        raise ToolError(f"'{name}' not found. Available: {', '.join(c.title() for c in calendars)}")
-    return max(found, key=lambda c: c.allowsContentModifications())
+    exact = [c for c in calendars if calendar_name(c, entity_type).casefold() == name.casefold()]
+    found = exact or [c for c in calendars if c.title().casefold() == name.casefold()]
+    if not found or (len(found) > 1 and not exact):
+        problem = "exists in several accounts" if found else "not found"
+        names = ", ".join(calendar_name(c, entity_type) for c in calendars)
+        raise ToolError(f"'{name}' {problem}. Available: {names}")
+    return found[0]
 
 
 def describe_calendars(entity_type, default) -> str:
@@ -220,7 +230,7 @@ def describe_calendars(entity_type, default) -> str:
     return dumps(
         [
             {
-                "title": c.title(),
+                "title": calendar_name(c, entity_type),
                 "account": c.source().title(),
                 "read_only": not c.allowsContentModifications() or None,
                 "default": c.calendarIdentifier() == default_id or None,
@@ -284,7 +294,7 @@ def describe_event(event) -> dict:
         "day": to_datetime(event.startDate()).strftime("%a"),
         "start": to_iso(event.startDate(), event.isAllDay()),
         "end": to_iso(event.endDate(), event.isAllDay()),
-        "calendar": event.calendar().title(),
+        "calendar": calendar_name(event.calendar(), EVENTS),
         "location": event.location(),
         "notes": event.notes(),
         "url": event.URL().absoluteString() if event.URL() else None,
@@ -303,7 +313,7 @@ def describe_reminder(reminder) -> dict:
     return {
         "id": reminder.calendarItemIdentifier(),
         "title": reminder.title(),
-        "list": reminder.calendar().title(),
+        "list": calendar_name(reminder.calendar(), REMINDERS),
         "due": from_components(reminder.dueDateComponents()),
         "notes": reminder.notes(),
         "priority": None if priority == "none" else priority,
@@ -315,13 +325,13 @@ def describe_reminder(reminder) -> dict:
 def summarize_event(event, span: Span) -> str:
     start = to_datetime(event.startDate())
     when = start.strftime("%a %d %b %Y" if event.isAllDay() else "%a %d %b %Y, %H:%M")
-    text = f"{event.title() or 'Untitled'}, {when} ({event.calendar().title()})"
+    text = f"{event.title() or 'Untitled'}, {when} ({calendar_name(event.calendar(), EVENTS)})"
     return f"{text}, {SPAN_TEXT[span]}" if event.hasRecurrenceRules() else text
 
 
 def summarize_reminder(reminder) -> str:
     due = from_components(reminder.dueDateComponents())
-    text = f"{reminder.title() or 'Untitled'} ({reminder.calendar().title()})"
+    text = f"{reminder.title() or 'Untitled'} ({calendar_name(reminder.calendar(), REMINDERS)})"
     return f"{text}, due {due.replace('T', ' ')}" if due else text
 
 
