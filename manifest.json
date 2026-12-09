@@ -2,12 +2,19 @@
   "manifest_version": "0.4",
   "name": "apple-calendar",
   "display_name": "Calendar MCP",
-  "version": "0.2.0",
-  "description": "Read and create Apple Calendar events and reminders from Claude.",
-  "long_description": "A small local MCP server built on EventKit. Lists calendars, events, reminder lists and open reminders, and creates events and reminders with location, notes, priority and recurrence. macOS only; the first use asks for calendar and reminders access.",
+  "version": "0.3.0",
+  "description": "Read, create, change and delete Apple Calendar events and reminders from Claude.",
+  "long_description": "A small local MCP server built on EventKit. It lists and searches events and reminders, finds free time, creates and changes them (location, notes, links, alerts, recurrence, priority, completion) and deletes them. Deleting is permanent, so the tools are marked destructive and you confirm each deletion in a dialog that shows exactly what will go. Nothing leaves your Mac. macOS only; the first use asks for calendar and reminders access.",
   "author": {
-    "name": "Michael Prutkow"
+    "name": "Michael Prutkow",
+    "url": "https://github.com/MichaelPrutkow"
   },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MichaelPrutkow/calendar-mcp"
+  },
+  "homepage": "https://github.com/MichaelPrutkow/calendar-mcp",
+  "support": "https://github.com/MichaelPrutkow/calendar-mcp/issues",
   "server": {
     "type": "uv",
     "entry_point": "src/calendar_mcp/server.py",
@@ -28,11 +35,23 @@
     },
     {
       "name": "list_events",
-      "description": "List events in a time range."
+      "description": "List or search events in a time range."
+    },
+    {
+      "name": "find_free_time",
+      "description": "Find free slots between events."
     },
     {
       "name": "create_event",
       "description": "Create an event, optionally recurring."
+    },
+    {
+      "name": "update_event",
+      "description": "Change an event or one occurrence of a series."
+    },
+    {
+      "name": "delete_events",
+      "description": "Permanently delete events after you confirm."
     },
     {
       "name": "list_reminder_lists",
@@ -40,11 +59,19 @@
     },
     {
       "name": "list_reminders",
-      "description": "List open reminders, sorted by due date."
+      "description": "List open or recently completed reminders."
     },
     {
       "name": "create_reminder",
       "description": "Create a reminder, optionally recurring."
+    },
+    {
+      "name": "update_reminder",
+      "description": "Change a reminder or mark it done."
+    },
+    {
+      "name": "delete_reminders",
+      "description": "Permanently delete reminders after you confirm."
     }
   ],
   "keywords": [
