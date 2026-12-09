@@ -62,7 +62,14 @@ RepeatUntil = Annotated[str | None, Field(description="Last date of the series. 
 RepeatCount = Annotated[int | None, Field(ge=1, description="Number of occurrences. Use this or repeat_until.")]
 EventSpan = Annotated[
     Span,
-    Field(description="For recurring events: this occurrence, this and all later ones, or the whole series."),
+    Field(
+        description="For recurring events: this occurrence, this and all later ones, or the whole series. "
+        "A series that was changed with 'future' before is two separate series."
+    ),
+]
+ConfirmCode = Annotated[
+    str | None,
+    Field(description="Leave out. Only if this tool returned a code: that code, once the user agreed in chat."),
 ]
 
 
@@ -130,7 +137,7 @@ def ensure_access(entity_type):
         name, request = "Calendars", store.requestFullAccessToEventsWithCompletion_
     else:
         name, request = "Reminders", store.requestFullAccessToRemindersWithCompletion_
-    granted, error = wait_for(request)
+    granted, _ = wait_for(request)
     if not granted:
         raise ToolError(
             f"No access to {name}. Allow full access for the app running this server "
@@ -272,7 +279,7 @@ def describe_repeat(item) -> str | None:
     if end and end.endDate():
         text += f" until {to_iso(end.endDate(), date_only=True)}"
     elif end and end.occurrenceCount():
-        text += f", {end.occurrenceCount()} times"
+        text += f", {end.occurrenceCount()} time{'' if end.occurrenceCount() == 1 else 's'}"
     return text
 
 
@@ -348,7 +355,9 @@ def find_event(event_id: str, span: Span = "this"):
         nearby = []
     event = next((e for e in nearby if short_id(e) == event_id), None)
     if event is None:
-        raise ToolError(f"No event with id '{event_id}'. Ids change when an event moves; list_events has current ones.")
+        raise ToolError(
+            f"No event with id '{event_id}'. Ids change when an event is edited; list_events has current ones."
+        )
     if span == "all" and event.hasRecurrenceRules():
         event = store.eventWithIdentifier_(event.eventIdentifier()) or event
     return event
@@ -416,23 +425,40 @@ def save_reminder(reminder):
     check(reminder, *store.saveReminder_commit_error_(reminder, True, None))
 
 
-def confirm(ctx: Context, what: str, lines: list[str]) -> Elicit[Confirmation] | Confirmation:
-    """Ask the user before deleting. Clients without elicitation rely on their own tool permission prompt."""
-    capability = ctx.client_capabilities.elicitation if ctx.client_capabilities else None
-    if capability is None or (capability.form is None and capability.url is not None):
-        return Confirmation()
+def confirm(ctx: Context, what: str, lines: list[str], code: str | None) -> Elicit[Confirmation] | Confirmation:
+    """Ask the user before deleting: in a dialog, or through the chat if the client has no dialogs.
+
+    Without a dialog the first call deletes nothing and returns the question with a code. The code is a hash
+    of the question, so a second call only deletes what the user was asked about.
+    """
     count = f"this {what}" if len(lines) == 1 else f"these {len(lines)} {what}s"
-    return Elicit(f"Permanently delete {count}?\n\n" + "\n".join(f"• {line}" for line in lines), Confirmation)
+    question = f"Permanently delete {count}?\n\n" + "\n".join(f"• {line}" for line in lines)
+    capability = ctx.client_capabilities.elicitation if ctx.client_capabilities else None
+    if capability is not None and (capability.form is not None or capability.url is None):
+        return Elicit(question, Confirmation)
+    expected = sha1(question.encode()).hexdigest()[:6]
+    if code != expected:
+        raise ToolError(
+            "Nothing was deleted yet. This app cannot show a confirmation dialog, so ask the user in chat:\n\n"
+            f"{question}\n\n"
+            f"If they agree, call again with the same arguments and confirm_code '{expected}'."
+        )
+    return Confirmation()
 
 
-def confirm_events(event_ids: list[str], span: Span, ctx: Context) -> Elicit[Confirmation] | Confirmation:
+def confirm_events(
+    event_ids: list[str], span: Span, confirm_code: str | None, ctx: Context
+) -> Elicit[Confirmation] | Confirmation:
     ensure_access(EVENTS)
-    return confirm(ctx, "event", [summarize_event(e, span) for e in find_events(event_ids, span)])
+    return confirm(ctx, "event", [summarize_event(e, span) for e in find_events(event_ids, span)], confirm_code)
 
 
-def confirm_reminders(reminder_ids: list[str], ctx: Context) -> Elicit[Confirmation] | Confirmation:
+def confirm_reminders(
+    reminder_ids: list[str], confirm_code: str | None, ctx: Context
+) -> Elicit[Confirmation] | Confirmation:
     ensure_access(REMINDERS)
-    return confirm(ctx, "reminder", [summarize_reminder(find_reminder(i)) for i in dict.fromkeys(reminder_ids)])
+    lines = [summarize_reminder(find_reminder(i)) for i in dict.fromkeys(reminder_ids)]
+    return confirm(ctx, "reminder", lines, confirm_code)
 
 
 def require_confirmed(answer) -> None:
@@ -583,17 +609,18 @@ def delete_events(
     event_ids: Annotated[list[str], Field(min_length=1, max_length=50, description="Ids from list_events.")],
     confirmation: Annotated[ElicitationResult[Confirmation], Resolve(confirm_events)],
     span: EventSpan = "this",
+    confirm_code: ConfirmCode = None,
 ) -> str:
     """Permanently delete events. The user is shown what will be deleted and confirms it first."""
     require_confirmed(confirmation)
     events = find_events(event_ids, span)
     future = EventKit.EKSpanThisEvent if span == "this" else EventKit.EKSpanFutureEvents
-    titles = []
+    deleted = []
     for event in events:
-        title = event.title() or "Untitled"
+        summary = summarize_event(event, span)
         check(event, *store.removeEvent_span_commit_error_(event, future, True, None))
-        titles.append(title)
-    return f"Deleted {len(titles)} event(s): {', '.join(titles)}."
+        deleted.append(summary)
+    return f"Deleted: {'; '.join(deleted)}."
 
 
 @tool(title="List reminder lists", annotations=READ_ONLY)
@@ -697,18 +724,19 @@ def update_reminder(
 def delete_reminders(
     reminder_ids: Annotated[list[str], Field(min_length=1, max_length=50, description="Ids from list_reminders.")],
     confirmation: Annotated[ElicitationResult[Confirmation], Resolve(confirm_reminders)],
+    confirm_code: ConfirmCode = None,
 ) -> str:
     """Permanently delete reminders. The user is shown what will be deleted and confirms it first.
 
     To tick a reminder off, use update_reminder with completed instead.
     """
     require_confirmed(confirmation)
-    titles = []
+    deleted = []
     for reminder in [find_reminder(i) for i in dict.fromkeys(reminder_ids)]:
-        title = reminder.title() or "Untitled"
+        summary = summarize_reminder(reminder)
         check(reminder, *store.removeReminder_commit_error_(reminder, True, None))
-        titles.append(title)
-    return f"Deleted {len(titles)} reminder(s): {', '.join(titles)}."
+        deleted.append(summary)
+    return f"Deleted: {'; '.join(deleted)}."
 
 
 mcp = MCPServer(
@@ -721,9 +749,10 @@ mcp = MCPServer(
         "a date without a time means all-day. "
         "Calendar and list names come from list_calendars and list_reminder_lists. "
         "Change or delete items by the id that the list and create tools return; "
-        "an event id names one occurrence and changes when the event moves. "
-        "Deleting is permanent and the user confirms it in a dialog, so call the delete tools directly "
-        "without asking in chat first."
+        "an event id names one occurrence and can change when the event is edited, "
+        "so use the id the last call returned. "
+        "Deleting is permanent and the user confirms it first, so call the delete tools directly without "
+        "asking in chat: they show a dialog, or return what to ask the user where the app has no dialogs."
     ),
     tools=TOOLS,
 )
