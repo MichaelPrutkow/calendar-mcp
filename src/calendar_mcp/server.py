@@ -462,10 +462,15 @@ def confirm_reminders(
 
 
 def count_events(calendar) -> int:
-    """Events in the calendar from four years back to four years ahead (EventKit's longest query span)."""
+    """Events in the calendar from four years back to four years ahead (EventKit's longest query span).
+
+    A recurring series counts once, not once per occurrence.
+    """
     now = datetime.now()
     window = timedelta(days=1460)
-    found = {short_id(e) for begin in (now - window, now) for e in fetch_events(begin, begin + window, [calendar])}
+    found = {
+        e.eventIdentifier() for begin in (now - window, now) for e in fetch_events(begin, begin + window, [calendar])
+    }
     return len(found)
 
 
@@ -476,7 +481,7 @@ def confirm_calendar(calendar: str, confirm_code: str | None, ctx: Context) -> E
         raise ToolError(f"'{calendar_name(target, EVENTS)}' is managed by the system and cannot be deleted.")
     count = count_events(target)
     contents = "no events" if count == 0 else f"{count} event{'s' if count != 1 else ''} that will be deleted with it"
-    line = f"{calendar_name(target, EVENTS)} ({target.source().title()}), {contents} (counted 4 years back and ahead)"
+    line = f"{target.title()} ({target.source().title()}), {contents} (counted 4 years back and ahead)"
     return confirm(ctx, "calendar", [line], confirm_code)
 
 
