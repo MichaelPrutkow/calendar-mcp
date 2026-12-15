@@ -54,6 +54,10 @@
       "description": "Permanently delete events after you confirm."
     },
     {
+      "name": "delete_calendar",
+      "description": "Permanently delete a calendar and its events after you confirm."
+    },
+    {
       "name": "list_reminder_lists",
       "description": "List all reminder lists."
     },
