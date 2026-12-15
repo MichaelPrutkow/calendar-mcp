@@ -461,6 +461,25 @@ def confirm_reminders(
     return confirm(ctx, "reminder", lines, confirm_code)
 
 
+def count_events(calendar) -> int:
+    """Events in the calendar from four years back to four years ahead (EventKit's longest query span)."""
+    now = datetime.now()
+    window = timedelta(days=1460)
+    found = {short_id(e) for begin in (now - window, now) for e in fetch_events(begin, begin + window, [calendar])}
+    return len(found)
+
+
+def confirm_calendar(calendar: str, confirm_code: str | None, ctx: Context) -> Elicit[Confirmation] | Confirmation:
+    ensure_access(EVENTS)
+    target = find_calendar(calendar, EVENTS)
+    if target.isImmutable():
+        raise ToolError(f"'{calendar_name(target, EVENTS)}' is managed by the system and cannot be deleted.")
+    count = count_events(target)
+    contents = "no events" if count == 0 else f"{count} event{'s' if count != 1 else ''} that will be deleted with it"
+    line = f"{calendar_name(target, EVENTS)} ({target.source().title()}), {contents} (counted 4 years back and ahead)"
+    return confirm(ctx, "calendar", [line], confirm_code)
+
+
 def require_confirmed(answer) -> None:
     if answer.action != "accept" or not answer.data.delete:
         raise ToolError("The user declined the deletion. Nothing was deleted.")
@@ -621,6 +640,23 @@ def delete_events(
         check(event, *store.removeEvent_span_commit_error_(event, future, True, None))
         deleted.append(summary)
     return f"Deleted: {'; '.join(deleted)}."
+
+
+@tool(title="Delete calendar", annotations=DELETE)
+def delete_calendar(
+    calendar: Annotated[str, Field(description="Calendar title from list_calendars.")],
+    confirmation: Annotated[ElicitationResult[Confirmation], Resolve(confirm_calendar)],
+    confirm_code: ConfirmCode = None,
+) -> str:
+    """Permanently delete an event calendar and every event in it. The user is shown the calendar and how many
+    events it holds and confirms it first. To keep its events, move them with update_event before deleting."""
+    require_confirmed(confirmation)
+    target = find_calendar(calendar, EVENTS)
+    title = calendar_name(target, EVENTS)
+    ok, error = store.removeCalendar_commit_error_(target, True, None)
+    if not ok:
+        raise ToolError(error.localizedDescription() if error else "EventKit refused to delete the calendar.")
+    return f"Deleted calendar: {title}."
 
 
 @tool(title="List reminder lists", annotations=READ_ONLY)
